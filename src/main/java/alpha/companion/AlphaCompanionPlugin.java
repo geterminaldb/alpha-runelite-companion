@@ -16,7 +16,7 @@ import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 
 /** Isolated Alpha derivative. Observation hooks adapted from GE Bridge (BSD-2, y5c 2026). */
-@PluginDescriptor(name="Alpha Companion",description="Local observation collector; no game actions",tags={"alpha"},enabledByDefault=false,internalName="alpha-companion")
+@PluginDescriptor(name="Alpha Companion",description="Local observation collector; no game actions",tags={"alpha"},internalName="alpha-companion")
 public final class AlphaCompanionPlugin extends Plugin {
  @Inject private net.runelite.client.config.ConfigManager configManager;
  @Inject private AlphaCompanionConfig config;

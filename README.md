@@ -1,6 +1,6 @@
 # Alpha Companion — 0.2.0-rc1
 
-Prepared release candidate only. Not published, installed in normal RuneLite or approved by Plugin Hub. Main class alpha.companion.AlphaCompanionPlugin; internalName alpha-companion; disabled by default. Public maintainer/repository and actual submission require separate approval.
+Installing Alpha Companion enables local collection by default. While enabled, it saves GE offers, inventory and account/session observations on this device, including while Alpha Desktop is closed. Disable the plugin in RuneLite to stop new collection. Dataset pairing is optional and enables acknowledgement processing. Plugin Hub review is pending.
 
 ## Purpose
 Capture supported raw GE slots, inventory completeness, currency, account/session and world observations. Save locally with Alpha closed. Alpha imports, verifies provenance, interprets and analyses; the plugin does not trade, calculate fills or grant capital authority. A complete zero differs from unavailable inventory. Pre-login records keep unknown account identity. Offline progress is not assigned invented execution times.
