@@ -1,0 +1,16 @@
+plugins { id 'java' }
+repositories { maven { url = 'https://repo.runelite.net' }; mavenCentral() }
+// Only APIs referenced by this plugin. RuneLite supplies these at runtime;
+// no dependency is bundled and no unrelated platform native library is resolved.
+dependencies {
+ compileOnly('net.runelite:client:1.13.8') { transitive=false }
+ compileOnly('net.runelite:runelite-api:1.13.8') { transitive=false }
+ compileOnly('com.google.code.gson:gson:2.8.5') { transitive=false }
+ compileOnly('com.google.inject:guice:4.1.0:no_aop') { transitive=false }
+ compileOnly('javax.inject:javax.inject:1') { transitive=false }
+}
+tasks.withType(JavaCompile).configureEach { options.encoding='UTF-8'; options.release.set(11) }
+tasks.withType(Jar).configureEach { preserveFileTimestamps=false; reproducibleFileOrder=true }
+jar { from('LICENSE') { into 'META-INF' } }
+version='0.2.0-rc1'
+
