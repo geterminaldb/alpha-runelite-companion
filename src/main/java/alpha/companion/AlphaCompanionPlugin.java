@@ -40,10 +40,44 @@ public final class AlphaCompanionPlugin extends Plugin {
   private volatile CompletableFuture<Void> stopped = CompletableFuture.completedFuture(null);
   private volatile String status = "OFFLINE";
   private volatile boolean enabled = false;
-  private String session = UUID.randomUUID().toString();
+  private volatile String session = UUID.randomUUID().toString();
   private long account = -1;
   private int readyTicks = 0;
-  private boolean inventoryObserved = false;
+  @Inject private net.runelite.client.ui.ClientToolbar toolbar;
+  private net.runelite.client.ui.NavigationButton inventoryButton;
+  private long hourlyStart;
+  private boolean timingHour;
+  private enum Scope { GE, CURRENCY, HOLDINGS }
+
+  private void addInventoryButton() {
+    net.runelite.client.ui.PluginPanel panel = new net.runelite.client.ui.PluginPanel() {};
+    javax.swing.JButton sync = new javax.swing.JButton("Sync Inventory");
+    sync.addActionListener(event -> {
+      String selectedSession = session;
+      clientThread.invoke(() -> {
+        synchronizeAccount();
+        if (selectedSession.equals(session)) syncHoldings();
+      });
+    });
+    panel.add(sync);
+    java.awt.image.BufferedImage icon = new java.awt.image.BufferedImage(16, 16,
+        java.awt.image.BufferedImage.TYPE_INT_ARGB);
+    java.awt.Graphics2D graphics = icon.createGraphics();
+    graphics.setColor(java.awt.Color.CYAN);
+    graphics.drawString("A", 3, 13);
+    graphics.dispose();
+    inventoryButton = net.runelite.client.ui.NavigationButton.builder()
+        .tooltip("Alpha Companion inventory").icon(icon).panel(panel).build();
+    toolbar.addNavigation(inventoryButton);
+  }
+
+  private void syncHoldings() {
+    synchronizeAccount();
+    if (!enabled || capture == null || account == 0 || account == -1 ||
+        readyTicks < 2 || client.getGameState() != GameState.LOGGED_IN) return;
+    hourlyStart = System.nanoTime();
+    observe(Scope.HOLDINGS);
+  }
   private final boolean[] slotObserved = new boolean[8];
 
   public String collectionStatus() {
@@ -74,17 +108,18 @@ public final class AlphaCompanionPlugin extends Plugin {
     }
     enabled = true;
     status = "INITIALIZING";
+    addInventoryButton();
     overlayManager.add(overlay);
     boolean started =
         lifecycle.startLater(
             setup -> {
-              net.runelite.client.util.Filepath base = getPluginDirectory().join("spool-v2");
+              net.runelite.client.util.Filepath base = getPluginDirectory().join("spool-scoped-v1");
               return QueueStore.installationLater(setup, base, gson)
                   .thenCompose(
                       installation -> {
                         try {
                           configManager.setConfiguration(
-                              "alphaCompanion", "installationId", installation);
+                              "alphaCompanion", "scopedInstallationId", installation);
                           String dataset = ReleaseIdentity.dataset(config.dataset());
                           long disk = 1073741824L, queued = 16 * 1024 * 1024L;
                           int records = 4096;
@@ -99,7 +134,7 @@ public final class AlphaCompanionPlugin extends Plugin {
                                           new BoundedCapture(
                                               q, records, queued, true, 1000L, 7L * 86400000);
                                       if (dataset != null)
-                                        c.bind(getPluginDirectory().join("alpha-acks-v2"), dataset);
+                                        c.bind(getPluginDirectory().join("alpha-acks-scoped-v1"), dataset);
                                       return c;
                                     } catch (Exception e) {
                                       try {
@@ -120,7 +155,7 @@ public final class AlphaCompanionPlugin extends Plugin {
               capture = c;
               status = "COLLECTING";
               boundary("START_UNCERTAIN_PRIOR_COVERAGE");
-              observe();
+              observe(Scope.GE);
             });
     stopped = lifecycle.completion();
     if (!started) {
@@ -149,6 +184,8 @@ public final class AlphaCompanionPlugin extends Plugin {
 
   @Override
   protected void shutDown() {
+    if (inventoryButton != null) toolbar.removeNavigation(inventoryButton);
+    timingHour = false;
     overlayManager.remove(overlay);
     closeCapture();
   }
@@ -164,7 +201,7 @@ public final class AlphaCompanionPlugin extends Plugin {
     if (!enabled) return;
     status = "CLIENT_" + e.getGameState().name();
     readyTicks = 0;
-    inventoryObserved = false;
+    timingHour = false;
     Arrays.fill(slotObserved, false);
     session = UUID.randomUUID().toString();
     boundary(e.getGameState().name());
@@ -175,23 +212,33 @@ public final class AlphaCompanionPlugin extends Plugin {
     if (enabled) {
       if (e.getSlot() >= 0 && e.getSlot() < 8 && client.getGameState() == GameState.LOGGED_IN)
         slotObserved[e.getSlot()] = true;
-      observe();
+      observe(Scope.GE);
     }
   }
 
   @Subscribe
   public void onItemContainerChanged(ItemContainerChanged e) {
     if (enabled && e.getContainerId() == InventoryID.INV) {
-      inventoryObserved = client.getGameState() == GameState.LOGGED_IN;
-      observe();
+      if (client.getGameState() == GameState.LOGGED_IN) observe(Scope.CURRENCY);
     }
   }
 
   @Subscribe
   public void onGameTick(GameTick e) {
     if (!enabled) return;
+    synchronizeAccount();
     readyTicks++;
-    observe();
+    if (client.getGameState() == GameState.LOGGED_IN && config.hourlyHoldings()) {
+      if (!timingHour) {
+        hourlyStart = System.nanoTime();
+        timingHour = true;
+      } else if (System.nanoTime() - hourlyStart >= TimeUnit.HOURS.toNanos(1)) {
+        syncHoldings();
+      }
+    } else {
+      timingHour = false;
+    }
+    observe(Scope.GE);
   }
 
   private void synchronizeAccount() {
@@ -200,7 +247,7 @@ public final class AlphaCompanionPlugin extends Plugin {
       account = a;
       session = UUID.randomUUID().toString();
       readyTicks = 0;
-      inventoryObserved = false;
+      timingHour = false;
       Arrays.fill(slotObserved, false);
     }
   }
@@ -229,7 +276,7 @@ public final class AlphaCompanionPlugin extends Plugin {
       c.submit(base("BOUNDARY", "UNAVAILABLE", Collections.singletonMap("reason", reason)));
   }
 
-  private void observe() {
+  private void observe(Scope scope) {
     BoundedCapture c = capture;
     if (c == null) return;
     synchronizeAccount();
@@ -253,8 +300,9 @@ public final class AlphaCompanionPlugin extends Plugin {
       slots.add(s);
     }
     Map<String, Object> inventory = new TreeMap<>();
-    ItemContainer container = client.getItemContainer(InventoryID.INV);
-    Item[] items = container == null ? null : container.getItems();
+    boolean identified = logged && account != 0 && account != -1;
+    ItemContainer container = scope == Scope.GE || !identified ? null : client.getItemContainer(InventoryID.INV);
+    Item[] items = scope == Scope.HOLDINGS && container != null ? container.getItems() : null;
     List<Object> raw = new ArrayList<>();
     boolean valid =
         logged && readyTicks >= 2 && "COMPLETE".equals(InventoryEvidence.completeness(items));
@@ -271,8 +319,20 @@ public final class AlphaCompanionPlugin extends Plugin {
         raw.add(x);
       }
     inventory.put("coverage", items == null ? "UNAVAILABLE" : valid ? "COMPLETE" : "INCOMPLETE");
+    if (scope == Scope.CURRENCY && container != null) {
+      for (int id : new int[]{995, 13204}) {
+        int quantity = container.count(id);
+        if (quantity < 0) {
+          raw.clear();
+          break;
+        }
+        raw.add(Map.of("id", Integer.toString(id), "quantity", Integer.toString(quantity)));
+      }
+      inventory.put("coverage", raw.size() == 2 ? "COMPLETE" : "UNAVAILABLE");
+    }
     inventory.put("items", raw);
     Map<String, Object> p = new TreeMap<>();
+    p.put("inventoryScope", scope.name());
     p.put("slots", slots);
     p.put("inventory", inventory);
     p.put("world", Integer.toString(client.getWorld()));
